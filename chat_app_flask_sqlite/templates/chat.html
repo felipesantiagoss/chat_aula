@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Sala: {{ room.name }}</h1>
+
+<!-- guarda o id da sala vindo do Flask -->
+<div id="boot" data-room-id="{{ room.id }}"></div>
+
+<div style="display:flex; gap:16px;">
+  <!-- mensagens -->
+  <div id="messages" class="messages" style="flex:1;">
+    {% for m in messages %}
+      <div class="msg">
+        <span class="who">{{ m.user.username if m.user else "?" }}</span>
+        <span class="time">{{ m.timestamp.strftime("%H:%M") }}</span>
+        <p class="content">{{ m.content|safe }}</p>
+      </div>
+    {% endfor %}
+  </div>
+
+  <!-- usuários ativos -->
+  <div id="sidebar" style="width:200px; background:#111; color:#fff; padding:10px; border-radius:8px;">
+    <h3>Usuários ativos</h3>
+    <ul id="users"></ul>
+  </div>
+</div>
+
+<!-- formulário -->
+<form id="msgForm" class="row" style="margin-top:12px; gap:8px;">
+  <input id="msgInput" placeholder="Escreva sua mensagem..." autocomplete="off" required>
+  <button type="button" id="emojiBtn">😊</button>
+  <input type="file" id="imageInput" accept="image/*">
+  <button class="btn" type="submit">Enviar</button>
+</form>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@joeattardi/emoji-button@4.6.2/dist/index.min.js"></script>
+<script>
+  const roomId = Number(document.getElementById("boot").dataset.roomId);
+  const socket = io();
+
+  const messagesEl = document.getElementById("messages");
+  const form = document.getElementById("msgForm");
+  const input = document.getElementById("msgInput");
+  const usersEl = document.getElementById("users");
+  const emojiBtn = document.getElementById("emojiBtn");
+  const imageInput = document.getElementById("imageInput");
+
+  function appendMessage(data) {
+    const wrap = document.createElement("div");
+    wrap.className = "msg";
+    wrap.innerHTML = `
+      <span class="who">${data.username ? data.username : ""}</span>
+      <span class="time">${data.timestamp ? data.timestamp : ""}</span>
+      <p class="content"></p>
+    `;
+    // permite HTML (para imagens)
+    if (data.content && data.content.startsWith("<img")) {
+      wrap.querySelector(".content").innerHTML = data.content;
+    } else {
+      wrap.querySelector(".content").textContent = data.content || data.msg || "";
+    }
+    messagesEl.appendChild(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // conexões socket
+  socket.on("connect", () => {
+    socket.emit("join", { room_id: roomId });
+  });
+
+  socket.on("message", (data) => appendMessage(data));
+  socket.on("user_event", (data) => appendMessage({ content: data.msg }));
+
+  // lista de usuários ativos
+  socket.on("active_users", (users) => {
+    usersEl.innerHTML = "";
+    users.forEach(u => {
+      const li = document.createElement("li");
+      li.textContent = u;
+      usersEl.appendChild(li);
+    });
+  });
+
+  // envio de mensagem de texto
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    socket.emit("send_message", { room_id: roomId, content: text });
+    input.value = "";
+    input.focus();
+  });
+
+  // envio de imagem
+  imageInput.addEventListener("change", () => {
+    const file = imageInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      socket.emit("send_image", { room_id: roomId, image: e.target.result });
+    };
+    reader.readAsDataURL(file);
+    imageInput.value = "";
+  });
+
+  // emojis
+  const picker = new EmojiButton();
+  emojiBtn.addEventListener("click", () => picker.togglePicker(emojiBtn));
+  picker.on("emoji", emoji => {
+    input.value += emoji;
+    input.focus();
+  });
+
+  // sair da sala
+  window.addEventListener("beforeunload", () => {
+    socket.emit("leave", { room_id: roomId });
+  });
+</script>
+{% endblock %}
